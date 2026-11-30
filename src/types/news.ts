@@ -5,9 +5,13 @@ export const NEWS_TOPICS = [
   'tecnologia',
   'ciencia',
   'mundo',
+  'canada',
   'btc',
   'fiis',
 ] as const;
+
+/** How many unread stories the edition keeps visible per topic. */
+export const ITEMS_PER_TOPIC = 2;
 
 export type NewsTopic = (typeof NEWS_TOPICS)[number];
 

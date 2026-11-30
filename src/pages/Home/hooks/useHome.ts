@@ -252,7 +252,10 @@ export function useHome() {
     // Snapshot current edition before the request so a failed refresh still keeps it.
     saveEditionCache(itemsRef.current, updatedAt, withoutAi);
     try {
-      const payload = await refreshNews([...readIds].slice(-200), itemsRef.current.slice(0, 48));
+      const payload = await refreshNews(
+        [...readIds].slice(-200),
+        itemsRef.current.slice(0, NEWS_TOPICS.length * 8),
+      );
       applyPayload(payload, true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Falha ao atualizar');

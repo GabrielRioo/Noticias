@@ -190,6 +190,46 @@ export const FEEDS: FeedConfig[] = [
     ],
   },
   {
+    id: 'dossier-canada-imigracao',
+    outlet: 'Google Notícias',
+    topic: 'canada',
+    minTextLength: 80,
+    urls: [
+      googleNewsSearch(
+        'Canadá (imigração OR visto OR "Express Entry" OR IRCC OR PR OR cidadania) when:30d',
+      ),
+    ],
+  },
+  {
+    id: 'dossier-canada-politica',
+    outlet: 'Google Notícias',
+    topic: 'canada',
+    minTextLength: 80,
+    urls: [
+      googleNewsSearch(
+        'Canadá (política OR governo OR Parlamento OR eleição OR Trudeau OR Carney OR Poilievre) when:30d',
+      ),
+    ],
+  },
+  {
+    id: 'dossier-canada-custos',
+    outlet: 'Google Notícias',
+    topic: 'canada',
+    minTextLength: 80,
+    urls: [
+      googleNewsSearch(
+        'Canadá ("custo de vida" OR aluguel OR moradia OR habitação OR inflação OR "taxa de juros" OR BoC) when:30d',
+      ),
+    ],
+  },
+  {
+    id: 'cbc-canada',
+    outlet: 'CBC',
+    topic: 'canada',
+    minTextLength: 80,
+    urls: ['https://www.cbc.ca/webfeeds/rss/rss-canada.xml'],
+  },
+  {
     id: 'dossier-btc',
     outlet: 'Google Notícias',
     topic: 'btc',

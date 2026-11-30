@@ -13,7 +13,7 @@ import {
   isGeminiUnavailableError,
   summarizeCluster,
 } from './summarize.js';
-import { NEWS_TOPICS, type NewsItem, type NewsTopic } from '../src/types/news.js';
+import { ITEMS_PER_TOPIC, NEWS_TOPICS, type NewsItem, type NewsTopic } from '../src/types/news.js';
 import { hasBrokenEncoding } from './text.js';
 
 export type BriefingPayload = {
@@ -24,7 +24,7 @@ export type BriefingPayload = {
 
 const KEPT_PER_TOPIC = 8;
 /** Hard cap of Gemini calls per refresh (free tier ~15 RPM). */
-const MAX_AI_CALLS_PER_REFRESH = 8;
+const MAX_AI_CALLS_PER_REFRESH = 14;
 
 const CONFLICT_HINT =
   /guerra|conflito|gaza|ucr[aâ]nia|israel|hamas|otan|m[ií]ssil|ataque|hezbollah|ir[aã]|taiwan|ciss[aã]o|ocupa/i;
@@ -52,16 +52,29 @@ function withBriefing(items: readonly NewsItem[]): NewsItem[] {
   return items.filter((item) => Boolean(item.briefing?.trim()));
 }
 
-function bestUnreadForTopic(
+function unreadForTopic(
   items: readonly NewsItem[],
   topic: NewsTopic,
   excluded: ReadonlySet<string>,
-): NewsItem | undefined {
+  limit = ITEMS_PER_TOPIC,
+): NewsItem[] {
   const candidates = byRelevance(
     withBriefing(items).filter((item) => item.topic === topic && !excluded.has(item.id)),
   );
-  // Prefer a real AI briefing over a newer raw RSS draft.
-  return candidates.find((item) => !isFeedDraftItem(item)) ?? candidates[0];
+  // Prefer real AI briefings over raw RSS drafts, then fill remaining slots.
+  const aiFirst = [
+    ...candidates.filter((item) => !isFeedDraftItem(item)),
+    ...candidates.filter((item) => isFeedDraftItem(item)),
+  ];
+  return aiFirst.slice(0, limit);
+}
+
+function unreadSlotsNeeded(
+  items: readonly NewsItem[],
+  topic: NewsTopic,
+  excluded: ReadonlySet<string>,
+): number {
+  return Math.max(0, ITEMS_PER_TOPIC - unreadForTopic(items, topic, excluded).length);
 }
 
 function retainRecent(items: NewsItem[]): NewsItem[] {
@@ -149,7 +162,7 @@ function markClusterKnown(cluster: ArticleCluster, known: Set<string>): void {
 }
 
 /**
- * Add an unread RSS draft for a topic that still lacks one.
+ * Add unread RSS drafts until the topic reaches ITEMS_PER_TOPIC unread stories.
  * Must run even when the topic already has read items — otherwise refresh
  * after reading never surfaces the next story without AI.
  */
@@ -160,26 +173,28 @@ function draftUnreadTopic(
   topic: NewsTopic,
   excluded: ReadonlySet<string>,
 ): boolean {
-  if (bestUnreadForTopic(items, topic, excluded)) {
-    return false;
-  }
+  let added = false;
+  while (unreadSlotsNeeded(items, topic, excluded) > 0) {
+    const occupied = new Set(items.map((item) => item.id));
+    const [fallback] = anyCandidatesForTopic(clusters, topic, occupied);
+    if (!fallback) {
+      if (!added) {
+        console.warn(`Sem RSS utilizável para preencher a editoria ${topic}`);
+      }
+      break;
+    }
 
-  const occupied = new Set(items.map((item) => item.id));
-  const [fallback] = anyCandidatesForTopic(clusters, topic, occupied);
-  if (!fallback) {
-    console.warn(`Sem RSS utilizável para preencher a editoria ${topic}`);
-    return false;
+    const drafted = draftFromCluster(fallback, topic);
+    items.push(drafted);
+    markClusterKnown(fallback, known);
+    added = true;
   }
-
-  const drafted = draftFromCluster(fallback, topic);
-  items.push(drafted);
-  markClusterKnown(fallback, known);
-  return true;
+  return added;
 }
 
 /**
- * Minimum AI: at most one Gemini call per topic that lacks an unread item,
- * never in parallel, never more than MAX_AI_CALLS_PER_REFRESH. Draft fills the rest.
+ * Minimum AI: fill unread slots per topic (up to ITEMS_PER_TOPIC), never in parallel,
+ * never more than MAX_AI_CALLS_PER_REFRESH. Draft fills the rest.
  * When Gemini is unavailable (no key / quota), every gap is filled from RSS only.
  */
 async function fillTopics(
@@ -193,78 +208,79 @@ async function fillTopics(
 ): Promise<boolean> {
   let aiCalls = 0;
   let withoutAi = aiDisabled;
-  const maxAiCalls = Math.min(MAX_AI_CALLS_PER_REFRESH, Math.max(1, topics.length));
+  const maxAiCalls = Math.min(
+    MAX_AI_CALLS_PER_REFRESH,
+    Math.max(1, topics.length * ITEMS_PER_TOPIC),
+  );
 
   for (const topic of topics) {
-    if (bestUnreadForTopic(items, topic, excluded)) {
-      continue;
-    }
-
-    if (withoutAi || aiCalls >= maxAiCalls) {
-      draftUnreadTopic(clusters, items, known, topic, excluded);
-      continue;
-    }
-
-    const [candidate] = candidatesForTopic(clusters, topic, known);
-    if (!candidate) {
-      draftUnreadTopic(clusters, items, known, topic, excluded);
-      continue;
-    }
-
-    markClusterKnown(candidate, known);
-    aiCalls += 1;
-
-    try {
-      const summarized = await summarizeCluster(candidate, topic);
-      if (summarized) {
-        items.push(summarized);
-        continue;
+    while (unreadSlotsNeeded(items, topic, excluded) > 0) {
+      if (withoutAi || aiCalls >= maxAiCalls) {
+        draftUnreadTopic(clusters, items, known, topic, excluded);
+        break;
       }
-      skippedIds.push(...candidate.articles.map((article) => article.id));
-    } catch (error) {
-      console.warn('Falha ao resumir cluster', candidate.id, error);
-      if (isGeminiUnavailableError(error)) {
-        // All models in the chain failed for this call — draft this topic,
-        // but keep trying AI on the next topics (another model may still work).
-        items.push(draftFromCluster(candidate, topic));
-        continue;
-      }
-      skippedIds.push(...candidate.articles.map((article) => article.id));
-    }
 
-    // One AI miss is enough — fall back to RSS draft instead of burning more RPM.
+      const [candidate] = candidatesForTopic(clusters, topic, known);
+      if (!candidate) {
+        draftUnreadTopic(clusters, items, known, topic, excluded);
+        break;
+      }
+
+      markClusterKnown(candidate, known);
+      aiCalls += 1;
+
+      try {
+        const summarized = await summarizeCluster(candidate, topic);
+        if (summarized) {
+          items.push(summarized);
+          continue;
+        }
+        skippedIds.push(...candidate.articles.map((article) => article.id));
+      } catch (error) {
+        console.warn('Falha ao resumir cluster', candidate.id, error);
+        if (isGeminiUnavailableError(error)) {
+          // All models in the chain failed for this call — draft this slot,
+          // but keep trying AI on the next slots (another model may still work).
+          items.push(draftFromCluster(candidate, topic));
+          continue;
+        }
+        skippedIds.push(...candidate.articles.map((article) => article.id));
+      }
+
+      // One AI miss is enough for this slot — fall back to RSS draft.
+      draftUnreadTopic(clusters, items, known, topic, excluded);
+      break;
+    }
+  }
+
+  // Hard guarantee: every requested topic reaches ITEMS_PER_TOPIC unread when RSS allows.
+  for (const topic of topics) {
     draftUnreadTopic(clusters, items, known, topic, excluded);
   }
 
-  // Hard guarantee: every requested topic without an unread item gets an RSS draft when possible.
-  for (const topic of topics) {
-    draftUnreadTopic(clusters, items, known, topic, excluded);
-  }
-
-  // Soft upgrade without AI only when the current unread item is already a feed draft.
+  // Soft upgrade without AI only when an unread item is already a feed draft.
   // Never bury an AI briefing under a newer raw RSS paste.
   for (const topic of topics) {
-    const current = bestUnreadForTopic(items, topic, excluded);
-    if (!current || !isFeedDraftItem(current)) {
-      continue;
-    }
+    const currentUnread = unreadForTopic(items, topic, excluded);
+    const draftSlots = currentUnread.filter((item) => isFeedDraftItem(item));
+    for (const current of draftSlots) {
+      const [newer] = candidatesForTopic(clusters, topic, known);
+      if (!newer) {
+        break;
+      }
 
-    const [newer] = candidatesForTopic(clusters, topic, known);
-    if (!newer) {
-      continue;
-    }
+      const newerTime = Math.max(
+        ...newer.articles.map((article) => publishedTime(article.publishedAt)),
+      );
+      if (newerTime <= publishedTime(current.publishedAt)) {
+        continue;
+      }
 
-    const newerTime = Math.max(
-      ...newer.articles.map((article) => publishedTime(article.publishedAt)),
-    );
-    if (newerTime <= publishedTime(current.publishedAt)) {
-      continue;
+      const drafted = draftFromCluster(newer, topic);
+      drafted.importance = Math.max(drafted.importance, current.importance);
+      items.push(drafted);
+      markClusterKnown(newer, known);
     }
-
-    const drafted = draftFromCluster(newer, topic);
-    drafted.importance = Math.max(drafted.importance, current.importance);
-    items.push(drafted);
-    markClusterKnown(newer, known);
   }
 
   return withoutAi;
@@ -334,15 +350,16 @@ export async function refreshBriefing(
 
   const edition: NewsItem[] = [];
   for (const editionTopic of NEWS_TOPICS) {
-    const unread = bestUnreadForTopic(next.items, editionTopic, excluded);
-    if (unread) {
-      edition.push(unread);
+    const unread = unreadForTopic(next.items, editionTopic, excluded);
+    if (unread.length > 0) {
+      edition.push(...unread);
       continue;
     }
-    const fallback = byRelevance(next.items.filter((item) => item.topic === editionTopic))[0];
-    if (fallback) {
-      edition.push(fallback);
-    }
+    const fallback = byRelevance(next.items.filter((item) => item.topic === editionTopic)).slice(
+      0,
+      ITEMS_PER_TOPIC,
+    );
+    edition.push(...fallback);
   }
 
   const byId = new Map(next.items.map((item) => [item.id, item]));
