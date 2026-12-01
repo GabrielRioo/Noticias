@@ -273,7 +273,9 @@ export function useHome() {
       try {
         const payload = await refreshNews(
           [...readIds].slice(-200),
-          itemsRef.current.filter((item) => item.topic !== topic).slice(0, 48),
+          itemsRef.current
+            .filter((item) => item.topic !== topic)
+            .slice(0, NEWS_TOPICS.length * 8),
           topic,
         );
         // Replace only this editoria so stale/broken local drafts do not stick around.

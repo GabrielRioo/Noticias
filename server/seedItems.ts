@@ -1,6 +1,7 @@
 import { NEWS_TOPICS, type NewsItem, type NewsSource, type NewsTopic } from '../src/types/news.js';
 
-const MAX_SEED_ITEMS = 48;
+/** Keep in sync with the local edition cache (MAX_ITEMS_PER_TOPIC * topics). */
+const MAX_SEED_ITEMS = NEWS_TOPICS.length * 8;
 const MAX_STRING = 8_000;
 const MAX_BULLETS = 12;
 const MAX_SOURCES = 8;
