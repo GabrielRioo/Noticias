@@ -30,6 +30,20 @@ const MIN_TEXT_LENGTH = 280;
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 15_000;
 
+/** Google News often leaks unrelated "visto"/visa stories into Canada searches. */
+const CANADA_SIGNAL =
+  /canad|ottawa|toronto|vancouver|quebec|montr[eé]al|trudeau|poilievre|carney|ircc|express entry/i;
+
+function matchesFeedTopic(
+  article: { title: string; text: string },
+  topic: NewsTopic,
+): boolean {
+  if (topic !== 'canada') {
+    return true;
+  }
+  return CANADA_SIGNAL.test(`${article.title}\n${article.text.slice(0, 800)}`);
+}
+
 function decompressBody(buf: Buffer, contentEncoding?: string): Buffer {
   const encoding = (contentEncoding ?? '').toLowerCase();
   const looksGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
@@ -226,7 +240,10 @@ async function fetchFeed(feed: FeedConfig): Promise<RawArticle[]> {
             return false;
           }
           // Never publish mojibake / replacement-character garbage.
-          return !/\uFFFD/.test(`${item.title} ${item.text}`);
+          if (/\uFFFD/.test(`${item.title} ${item.text}`)) {
+            return false;
+          }
+          return matchesFeedTopic(item, feed.topic);
         });
     } catch (error) {
       lastError = error;

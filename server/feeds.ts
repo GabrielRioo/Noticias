@@ -196,7 +196,7 @@ export const FEEDS: FeedConfig[] = [
     minTextLength: 80,
     urls: [
       googleNewsSearch(
-        'Canadá (imigração OR visto OR "Express Entry" OR IRCC OR PR OR cidadania) when:30d',
+        'Canadá (imigração OR "Express Entry" OR IRCC OR "residência permanente" OR cidadania OR "visto canadense") when:30d',
       ),
     ],
   },
