@@ -9,7 +9,13 @@ export type NewsListResponse = {
 async function parseJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(payload.error ?? 'Não foi possível falar com o servidor local');
+    if (payload.error) {
+      throw new Error(payload.error);
+    }
+    if (response.status === 504 || response.status === 408) {
+      throw new Error('O fechamento demorou demais. Tente de novo em instantes.');
+    }
+    throw new Error('Não foi possível falar com o servidor');
   }
   return (await response.json()) as T;
 }

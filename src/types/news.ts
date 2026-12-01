@@ -11,7 +11,7 @@ export const NEWS_TOPICS = [
 ] as const;
 
 /** How many unread stories the edition keeps visible per topic. */
-export const ITEMS_PER_TOPIC = 2;
+export const ITEMS_PER_TOPIC = 1;
 
 export type NewsTopic = (typeof NEWS_TOPICS)[number];
 
