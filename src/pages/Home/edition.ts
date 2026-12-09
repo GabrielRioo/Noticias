@@ -18,13 +18,13 @@ function publishedTime(value: string): number {
   return Number.isNaN(time) ? 0 : time;
 }
 
-function byRelevance(items: NewsItem[]): NewsItem[] {
+function byRecency(items: NewsItem[]): NewsItem[] {
   return [...items].sort((left, right) => {
-    const importanceDiff = (right.importance ?? 0) - (left.importance ?? 0);
-    if (importanceDiff !== 0) {
-      return importanceDiff;
+    const timeDiff = publishedTime(right.publishedAt) - publishedTime(left.publishedAt);
+    if (timeDiff !== 0) {
+      return timeDiff;
     }
-    return publishedTime(right.publishedAt) - publishedTime(left.publishedAt);
+    return (right.importance ?? 0) - (left.importance ?? 0);
   });
 }
 
@@ -44,7 +44,7 @@ export function pickEditionEntries(
   const entries: EditionEntry[] = [];
 
   for (const currentTopic of topics) {
-    const candidates = byRelevance(
+    const candidates = byRecency(
       items.filter((item) => item.topic === currentTopic && Boolean(item.briefing?.trim())),
     );
     const unread = candidates.filter((item) => !readIds.has(item.id)).slice(0, ITEMS_PER_TOPIC);

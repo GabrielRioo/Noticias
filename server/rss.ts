@@ -26,9 +26,10 @@ export type RawArticle = {
   publishedAt: string;
 };
 
-const MIN_TEXT_LENGTH = 280;
-const MAX_REDIRECTS = 5;
-const FETCH_TIMEOUT_MS = 15_000;
+const MIN_TEXT_LENGTH = 40;
+const MAX_ARTICLES_PER_FEED = 8;
+const MAX_REDIRECTS = 3;
+const FETCH_TIMEOUT_MS = 8_000;
 
 /** Google News often leaks unrelated "visto"/visa stories into Canada searches. */
 const CANADA_SIGNAL =
@@ -215,14 +216,17 @@ async function fetchFeed(feed: FeedConfig): Promise<RawArticle[]> {
   for (const url of feed.urls) {
     try {
       const parsed = await parseFeedUrl(url);
-      return (parsed.items ?? [])
+      const minLength = feed.minTextLength ?? MIN_TEXT_LENGTH;
+      const articles = (parsed.items ?? [])
         .map((item) => {
           const title = cleanArticleText(item.title ?? '');
           const link = (item.link ?? '').trim();
           const publishedAt = item.isoDate ?? item.pubDate ?? new Date().toISOString();
           const extra = item as { subtitle?: string };
           const raw = `${extra.subtitle ?? ''} ${item.contentSnippet ?? ''} ${item.content ?? ''} ${item.summary ?? ''}`;
-          const text = cleanArticleText(raw);
+          const body = cleanArticleText(raw);
+          // Title-only RSS still counts. A short dek must not blank the edition.
+          const text = body.length >= minLength ? body : title;
 
           return {
             id: link || `${feed.id}:${title}`,
@@ -235,8 +239,7 @@ async function fetchFeed(feed: FeedConfig): Promise<RawArticle[]> {
           };
         })
         .filter((item) => {
-          const minLength = feed.minTextLength ?? MIN_TEXT_LENGTH;
-          if (!item.title || !item.url || item.text.length < minLength) {
+          if (!item.title || !item.url || item.text.length < 12) {
             return false;
           }
           // Never publish mojibake / replacement-character garbage.
@@ -244,7 +247,10 @@ async function fetchFeed(feed: FeedConfig): Promise<RawArticle[]> {
             return false;
           }
           return matchesFeedTopic(item, feed.topic);
-        });
+        })
+        .sort((left, right) => new Date(right.publishedAt).getTime() - new Date(left.publishedAt).getTime());
+
+      return articles.slice(0, MAX_ARTICLES_PER_FEED);
     } catch (error) {
       lastError = error;
     }
@@ -340,11 +346,12 @@ export async function collectSearchArticles(query: string): Promise<SearchHit[]>
 }
 
 function feedsForTopic(topic?: NewsTopic): FeedConfig[] {
+  const opening = FEEDS.filter((feed) => feed.opensEdition !== false);
   if (!topic) {
-    return FEEDS;
+    return opening;
   }
 
-  return FEEDS.filter((feed) => {
+  return opening.filter((feed) => {
     if (feed.topic === topic) {
       return true;
     }

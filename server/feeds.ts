@@ -87,6 +87,15 @@ export const FEEDS: FeedConfig[] = [
     ],
   },
   {
+    id: 'dossier-ciencia',
+    outlet: 'Google Notícias',
+    topic: 'ciencia',
+    minTextLength: 40,
+    urls: [
+      googleNewsSearch('(ciência OR pesquisa OR vacina OR "inteligência artificial" OR clima) when:14d'),
+    ],
+  },
+  {
     id: 'folha-poder',
     outlet: 'Folha',
     topic: 'politica',

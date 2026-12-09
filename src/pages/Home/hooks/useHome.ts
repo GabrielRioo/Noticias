@@ -11,6 +11,7 @@ import {
 import {
   loadEditionCache,
   mergeEditionItems,
+  replaceEditionTopics,
   saveEditionCache,
 } from '../editionCache';
 import {
@@ -21,6 +22,17 @@ import {
 } from '../readHistory';
 
 const READ_KEY = 'briefing-read-ids';
+const STALE_EDITION_MS = 6 * 60 * 60 * 1000;
+
+function refreshFailureMessage(caught: unknown, fallback: string): string {
+  if (
+    caught instanceof Error &&
+    (caught.name === 'TimeoutError' || caught.name === 'AbortError')
+  ) {
+    return 'A atualização demorou demais. Tente de novo.';
+  }
+  return caught instanceof Error ? caught.message : fallback;
+}
 
 type Status = 'loading' | 'error' | 'empty' | 'success';
 
@@ -105,7 +117,11 @@ export function useHome() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchRequest = useRef(0);
   const itemsRef = useRef(items);
+  const updatedAtRef = useRef(updatedAt);
+  const refreshRef = useRef<(topic?: NewsTopic) => Promise<void>>(async () => {});
+  const autoRefreshStarted = useRef(false);
   itemsRef.current = items;
+  updatedAtRef.current = updatedAt;
 
   const applyPayload = useCallback(
     (
@@ -114,7 +130,7 @@ export function useHome() {
     ) => {
       const nextItems = mergeLocal
         ? mergeEditionItems(itemsRef.current, payload.items)
-        : mergeEditionItems([], payload.items);
+        : replaceEditionTopics(itemsRef.current, payload.items);
       const nextUpdatedAt = payload.updatedAt ?? (nextItems.length > 0 ? new Date().toISOString() : null);
       const nextWithoutAi = payload.withoutAi === true;
       setItems(nextItems);
@@ -143,9 +159,19 @@ export function useHome() {
             // Keep local edition when the server cache is empty (common on Vercel /tmp).
             if (payload.items.length === 0 && itemsRef.current.length > 0) {
               setStatus('success');
+              if (!autoRefreshStarted.current) {
+                autoRefreshStarted.current = true;
+                void refreshRef.current();
+              }
               return;
             }
             applyPayload(payload, true);
+            const stamp = payload.updatedAt ?? updatedAtRef.current;
+            const age = stamp ? Date.now() - new Date(stamp).getTime() : Number.POSITIVE_INFINITY;
+            if (!autoRefreshStarted.current && (payload.items.length === 0 || age > STALE_EDITION_MS)) {
+              autoRefreshStarted.current = true;
+              void refreshRef.current();
+            }
           }
           return;
         } catch (caught) {
@@ -156,6 +182,10 @@ export function useHome() {
       if (!cancelled) {
         if (itemsRef.current.length > 0) {
           setStatus('success');
+          if (!autoRefreshStarted.current) {
+            autoRefreshStarted.current = true;
+            void refreshRef.current();
+          }
           return;
         }
         setError(lastError instanceof Error ? lastError.message : 'Falha ao carregar');
@@ -249,16 +279,17 @@ export function useHome() {
   const refresh = useCallback(async () => {
     setRefreshing('all');
     setError(null);
-    // Snapshot current edition before the request so a failed refresh still keeps it.
     saveEditionCache(itemsRef.current, updatedAt, withoutAi);
     try {
-      const payload = await refreshNews(
-        [...readIds].slice(-200),
-        itemsRef.current.slice(0, NEWS_TOPICS.length * 8),
-      );
-      applyPayload(payload, true);
+      const payload = await refreshNews([...readIds].slice(-200));
+      if (payload.items.length === 0) {
+        setError('Os feeds não trouxeram notícia agora. A edição anterior foi mantida.');
+        setStatus(itemsRef.current.length === 0 ? 'empty' : 'success');
+        return;
+      }
+      applyPayload(payload, false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Falha ao atualizar');
+      setError(refreshFailureMessage(caught, 'Falha ao atualizar'));
       setStatus((current) => (itemsRef.current.length === 0 ? 'error' : current));
     } finally {
       setRefreshing(null);
@@ -271,27 +302,19 @@ export function useHome() {
       setError(null);
       saveEditionCache(itemsRef.current, updatedAt, withoutAi);
       try {
-        const payload = await refreshNews(
-          [...readIds].slice(-200),
-          itemsRef.current
-            .filter((item) => item.topic !== topic)
-            .slice(0, NEWS_TOPICS.length * 8),
-          topic,
-        );
-        // Replace only this editoria so stale/broken local drafts do not stick around.
+        const payload = await refreshNews([...readIds].slice(-200), topic);
+        const fresh = payload.items.filter((item) => item.topic === topic);
+        if (fresh.length === 0) {
+          setError('Essa editoria não trouxe notícia agora.');
+          setStatus(itemsRef.current.length === 0 ? 'empty' : 'success');
+          return;
+        }
         applyPayload(
-          {
-            items: [
-              ...itemsRef.current.filter((item) => item.topic !== topic),
-              ...payload.items.filter((item) => item.topic === topic),
-            ],
-            updatedAt: payload.updatedAt,
-            withoutAi: payload.withoutAi,
-          },
+          { items: fresh, updatedAt: payload.updatedAt, withoutAi: payload.withoutAi },
           false,
         );
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Falha ao atualizar a editoria');
+        setError(refreshFailureMessage(caught, 'Falha ao atualizar a editoria'));
         setStatus((current) => (itemsRef.current.length === 0 ? 'error' : current));
       } finally {
         setRefreshing(null);
@@ -299,6 +322,8 @@ export function useHome() {
     },
     [applyPayload, readIds, updatedAt, withoutAi],
   );
+
+  refreshRef.current = refresh;
 
   const clearSearch = useCallback(() => {
     searchRequest.current += 1;

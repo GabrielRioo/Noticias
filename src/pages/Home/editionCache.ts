@@ -1,7 +1,7 @@
 import { NEWS_TOPICS, type NewsItem, type NewsTopic } from '../../types/news';
 
 const EDITION_CACHE_KEY = 'briefing-edition-cache';
-const MAX_ITEMS_PER_TOPIC = 8;
+const MAX_ITEMS_PER_TOPIC = 3;
 const MAX_TOTAL_ITEMS = NEWS_TOPICS.length * MAX_ITEMS_PER_TOPIC;
 
 export type EditionCache = {
@@ -15,13 +15,13 @@ function publishedTime(value: string): number {
   return Number.isNaN(time) ? 0 : time;
 }
 
-function byRelevance(items: NewsItem[]): NewsItem[] {
+function byRecency(items: NewsItem[]): NewsItem[] {
   return [...items].sort((left, right) => {
-    const importanceDiff = (right.importance ?? 0) - (left.importance ?? 0);
-    if (importanceDiff !== 0) {
-      return importanceDiff;
+    const timeDiff = publishedTime(right.publishedAt) - publishedTime(left.publishedAt);
+    if (timeDiff !== 0) {
+      return timeDiff;
     }
-    return publishedTime(right.publishedAt) - publishedTime(left.publishedAt);
+    return (right.importance ?? 0) - (left.importance ?? 0);
   });
 }
 
@@ -64,7 +64,7 @@ export function retainEditionItems(items: readonly NewsItem[]): NewsItem[] {
 
   const kept: NewsItem[] = [];
   for (const topic of NEWS_TOPICS) {
-    kept.push(...byRelevance(grouped.get(topic) ?? []).slice(0, MAX_ITEMS_PER_TOPIC));
+    kept.push(...byRecency(grouped.get(topic) ?? []).slice(0, MAX_ITEMS_PER_TOPIC));
   }
   return kept.slice(0, MAX_TOTAL_ITEMS);
 }
@@ -85,6 +85,20 @@ export function mergeEditionItems(
     }
   }
   return retainEditionItems([...byId.values()]);
+}
+
+/** Drop local stories for topics that just came back from a refresh. */
+export function replaceEditionTopics(
+  local: readonly NewsItem[],
+  remote: readonly NewsItem[],
+): NewsItem[] {
+  const freshTopics = new Set(remote.filter(isNewsItem).map((item) => item.topic));
+  if (freshTopics.size === 0) {
+    return retainEditionItems(local.filter(isNewsItem));
+  }
+
+  const kept = local.filter((item) => isNewsItem(item) && !freshTopics.has(item.topic));
+  return mergeEditionItems(kept, remote);
 }
 
 export function loadEditionCache(): EditionCache | null {

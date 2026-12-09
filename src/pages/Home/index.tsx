@@ -130,9 +130,9 @@ export function HomePage() {
           ) : null}
 
           {searchStatus === 'idle' && showEdition && withoutAi ? (
-            <Alert severity="warning" sx={{ mt: 3, mb: 1 }}>
-              Esta edição veio sem a IA do Gemini (cota esgotada ou chave indisponível). Os textos
-              saem direto dos feeds — confira sempre a matéria original.
+            <Alert severity="info" sx={{ mt: 3, mb: 1 }}>
+              Edição fechada direto dos feeds, para atualizar rápido. Confira sempre a matéria
+              original.
             </Alert>
           ) : null}
 

@@ -38,13 +38,13 @@ export async function searchNews(query: string): Promise<SearchResponse> {
 
 export async function refreshNews(
   readIds: readonly string[],
-  items: readonly NewsItem[] = [],
   topic?: NewsTopic,
 ): Promise<NewsListResponse> {
   const response = await fetch('/api/news/refresh', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(topic ? { readIds, items, topic } : { readIds, items }),
+    body: JSON.stringify(topic ? { readIds, topic } : { readIds }),
+    signal: AbortSignal.timeout(45_000),
   });
   return parseJson<NewsListResponse>(response);
 }
