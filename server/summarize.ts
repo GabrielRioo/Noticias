@@ -7,7 +7,7 @@ import {
 } from './geminiQueue.js';
 import type { ArticleCluster } from './cluster.js';
 import { heuristicScore, longestText } from './cluster.js';
-import { extractLeadNumbers, missingNumbers } from './text.js';
+import { extractLeadNumbers, hasBrokenEncoding, looksPortuguese, missingNumbers, readableFeedCopy } from './text.js';
 
 export class GeminiUnavailableError extends Error {
   constructor(message: string) {
@@ -296,26 +296,34 @@ export function isFeedDraftItem(item: Pick<NewsItem, 'whyItMatters'>): boolean {
   return item.whyItMatters.includes('Texto do feed, sem resumo da IA');
 }
 
-/** Last-resort item so a topic is never blank when RSS still has something. */
-export function draftFromCluster(cluster: ArticleCluster, topic: NewsTopic): NewsItem {
+function titleCore(title: string): string {
+  const [head] = title.split(' - ');
+  const core = head?.trim() ?? title.trim();
+  return core.length > 20 ? core : title.trim();
+}
+
+/** Feed item with a readable Portuguese body. Null when the cluster is broken or in another language. */
+export function draftFromCluster(
+  cluster: ArticleCluster,
+  topic: NewsTopic,
+  allowTitleOnly = false,
+): NewsItem | null {
   const article = longestText(cluster);
-  const paragraphs = article.text
-    .split(/\n+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 40);
-  const briefing =
-    paragraphs.slice(0, 3).join('\n\n').slice(0, 1400) ||
-    article.text.slice(0, 900) ||
-    article.title;
-  const bullets = (paragraphs.length > 0 ? paragraphs : [article.text || article.title])
-    .slice(0, 5)
-    .map((part) => part.slice(0, 180));
+  const copy = readableFeedCopy(article.title, article.text);
+  const fallback =
+    !copy && allowTitleOnly && !hasBrokenEncoding(article.title) && looksPortuguese(article.title)
+      ? { briefing: titleCore(article.title), bullets: [] as string[] }
+      : null;
+  const chosen = copy ?? fallback;
+  if (!chosen) {
+    return null;
+  }
 
   return {
     id: cluster.id,
     title: article.title,
-    briefing,
-    bullets,
+    briefing: chosen.briefing,
+    bullets: chosen.bullets,
     whyItMatters: FEED_DRAFT_NOTE,
     topic,
     importance: Math.min(5, Math.max(1, heuristicScore(article))),

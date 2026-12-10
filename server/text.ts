@@ -13,8 +13,35 @@ const NOISE_PATTERNS = [
   /📲[\s\S]*/g,
 ];
 
+const MOJIBAKE = /\uFFFD|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF ]|â€|â€™|â€œ|â€"|ðŸ|âs\b/;
+
 export function hasBrokenEncoding(value: string): boolean {
-  return value.includes('\uFFFD');
+  return MOJIBAKE.test(value);
+}
+
+const PORTUGUESE_WORD =
+  '(?:que|não|nao|para|uma|como|dos|das|pelo|pela|são|sao|está|esta|também|tambem|disse|governo|hoje|quando|porque|sobre|entre|mais|anos|ainda|segundo|presidente|depois|contra|desde|durante|apenas|muito|pode|deve|será|sera|foi|tem|vão|vao)';
+
+const ENGLISH_WORD =
+  '(?:the|and|that|with|from|have|this|was|are|for|after|their|would|about|said|says|will|has|been|into|over|than|its|not|against|expected|while|others|some|think|should|could|which|were|being|through|under|between|before|where|what|when|your|they|them|his|her|she|who)';
+
+function countWords(sample: string, source: string): number {
+  return sample.match(new RegExp(`\\b${source}\\b`, 'gi'))?.length ?? 0;
+}
+
+/** Feed text we can show without a translation step. */
+export function looksPortuguese(value: string): boolean {
+  const sample = value.slice(0, 800);
+  const accents = sample.match(/[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]/g)?.length ?? 0;
+  const portuguese = countWords(sample, PORTUGUESE_WORD);
+  const english = countWords(sample, ENGLISH_WORD);
+  if (english >= 2 && english > portuguese) {
+    return false;
+  }
+  if (portuguese === 0 && accents === 0 && english >= 1) {
+    return false;
+  }
+  return portuguese > 0 || accents > 0;
 }
 
 export function stripHtml(value: string): string {
@@ -30,7 +57,9 @@ export function stripHtml(value: string): string {
       .replace(/<[^>]+>/g, ' '),
   )
     .replace(/\uFFFD+/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -39,7 +68,112 @@ export function cleanArticleText(value: string): string {
   for (const pattern of NOISE_PATTERNS) {
     text = text.replace(pattern, ' ');
   }
-  return text.replace(/\uFFFD+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text
+    .replace(/\uFFFD+/g, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function titlePieces(title: string): string[] {
+  return title
+    .split(' - ')
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 3);
+}
+
+function headlineCore(title: string): string {
+  const pieces = titlePieces(title);
+  if (pieces.length > 1 && (pieces[0]?.length ?? 0) > 20) {
+    return pieces[0] ?? title.trim();
+  }
+  return title.trim();
+}
+
+function comparable(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function clipSentence(value: string, max: number): string {
+  if (value.length <= max) {
+    return value;
+  }
+  const cut = value.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return (space > 80 ? cut.slice(0, space) : cut).trim();
+}
+
+/**
+ * Turn a raw feed blob into a short briefing plus extra bullets.
+ * Drops the headline when it is pasted again, and drops repeated sentences.
+ * Returns null when the text is broken, not Portuguese, or only the title.
+ */
+export function readableFeedCopy(
+  title: string,
+  text: string,
+): { briefing: string; bullets: string[] } | null {
+  const blob = `${title}\n${text}`;
+  if (hasBrokenEncoding(blob) || !looksPortuguese(blob)) {
+    return null;
+  }
+
+  const titleNorm = comparable(headlineCore(title));
+  let source = text;
+  for (const piece of titlePieces(title)) {
+    if (piece.length >= 8) {
+      source = source.split(piece).join('\n');
+    }
+  }
+  source = source.replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+){1,3}\b/gi, '\n');
+  if (comparable(source).length < 40) {
+    return null;
+  }
+  const rough = source
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter((part) => part.length >= 40);
+
+  const sentences: string[] = [];
+  const norms: string[] = [];
+  for (const sentence of rough) {
+    const norm = comparable(sentence);
+    if (norm.length < 30) {
+      continue;
+    }
+    if (
+      titleNorm &&
+      (norm === titleNorm || (norm.startsWith(titleNorm) && norm.length < titleNorm.length + 25))
+    ) {
+      continue;
+    }
+    if (norms.some((previous) => previous.includes(norm) || norm.includes(previous))) {
+      continue;
+    }
+    norms.push(norm);
+    const finished = /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+    sentences.push(finished);
+    if (sentences.length >= 6) {
+      break;
+    }
+  }
+
+  if (sentences.length === 0) {
+    return null;
+  }
+
+  const briefing = sentences
+    .slice(0, 2)
+    .join('\n\n')
+    .slice(0, 900);
+  const bullets = sentences.slice(2, 5).map((sentence) => clipSentence(sentence, 180));
+  return { briefing, bullets };
 }
 
 export function extractLeadNumbers(text: string): string[] {

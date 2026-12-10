@@ -22,7 +22,6 @@ import {
 } from '../readHistory';
 
 const READ_KEY = 'briefing-read-ids';
-const STALE_EDITION_MS = 6 * 60 * 60 * 1000;
 
 function refreshFailureMessage(caught: unknown, fallback: string): string {
   if (
@@ -117,11 +116,7 @@ export function useHome() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchRequest = useRef(0);
   const itemsRef = useRef(items);
-  const updatedAtRef = useRef(updatedAt);
-  const refreshRef = useRef<(topic?: NewsTopic) => Promise<void>>(async () => {});
-  const autoRefreshStarted = useRef(false);
   itemsRef.current = items;
-  updatedAtRef.current = updatedAt;
 
   const applyPayload = useCallback(
     (
@@ -159,19 +154,9 @@ export function useHome() {
             // Keep local edition when the server cache is empty (common on Vercel /tmp).
             if (payload.items.length === 0 && itemsRef.current.length > 0) {
               setStatus('success');
-              if (!autoRefreshStarted.current) {
-                autoRefreshStarted.current = true;
-                void refreshRef.current();
-              }
               return;
             }
             applyPayload(payload, true);
-            const stamp = payload.updatedAt ?? updatedAtRef.current;
-            const age = stamp ? Date.now() - new Date(stamp).getTime() : Number.POSITIVE_INFINITY;
-            if (!autoRefreshStarted.current && (payload.items.length === 0 || age > STALE_EDITION_MS)) {
-              autoRefreshStarted.current = true;
-              void refreshRef.current();
-            }
           }
           return;
         } catch (caught) {
@@ -182,10 +167,6 @@ export function useHome() {
       if (!cancelled) {
         if (itemsRef.current.length > 0) {
           setStatus('success');
-          if (!autoRefreshStarted.current) {
-            autoRefreshStarted.current = true;
-            void refreshRef.current();
-          }
           return;
         }
         setError(lastError instanceof Error ? lastError.message : 'Falha ao carregar');
@@ -322,8 +303,6 @@ export function useHome() {
     },
     [applyPayload, readIds, updatedAt, withoutAi],
   );
-
-  refreshRef.current = refresh;
 
   const clearSearch = useCallback(() => {
     searchRequest.current += 1;

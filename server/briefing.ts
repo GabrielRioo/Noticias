@@ -13,6 +13,7 @@ export type BriefingPayload = {
 
 /** Newest stories kept per topic. The page shows one; the rest are the next unread. */
 const KEPT_PER_TOPIC = 3;
+const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
 
 const CONFLICT_HINT =
   /guerra|conflito|gaza|ucr[aâ]nia|israel|hamas|otan|m[ií]ssil|ataque|hezbollah|ir[aã]|taiwan|ciss[aã]o|ocupa/i;
@@ -116,7 +117,19 @@ function fillTopicFromFeeds(
   excluded: ReadonlySet<string>,
   topic: NewsTopic,
 ): void {
-  const drafted = clustersForTopic(clusters, topic).map((cluster) => draftFromCluster(cluster, topic));
+  const pool = clustersForTopic(clusters, topic);
+  const prose = pool
+    .map((cluster) => draftFromCluster(cluster, topic))
+    .filter((item): item is NewsItem => item !== null);
+  const freshProse = prose.filter((item) => publishedTime(item.publishedAt) >= Date.now() - FRESH_MS);
+  const freshTitles =
+    freshProse.length > 0
+      ? []
+      : pool
+          .map((cluster) => draftFromCluster(cluster, topic, true))
+          .filter((item): item is NewsItem => item !== null)
+          .filter((item) => publishedTime(item.publishedAt) >= Date.now() - FRESH_MS);
+  const drafted = freshProse.length > 0 ? freshProse : freshTitles.length > 0 ? freshTitles : prose;
   if (drafted.length === 0) {
     console.warn(`Sem RSS utilizável para preencher a editoria ${topic}`);
     return;
