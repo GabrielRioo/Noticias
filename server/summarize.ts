@@ -7,7 +7,7 @@ import {
 } from './geminiQueue.js';
 import type { ArticleCluster } from './cluster.js';
 import { heuristicScore, longestText } from './cluster.js';
-import { extractLeadNumbers, hasBrokenEncoding, looksPortuguese, missingNumbers, readableFeedCopy } from './text.js';
+import { extractLeadNumbers, informativeFeedCopy, missingNumbers } from './text.js';
 
 export class GeminiUnavailableError extends Error {
   constructor(message: string) {
@@ -302,34 +302,29 @@ function titleCore(title: string): string {
   return core.length > 20 ? core : title.trim();
 }
 
-/** Feed item with a readable Portuguese body. Null when the cluster is broken or in another language. */
+/** Feed or page text with enough prose to follow the story. Null when it is only a headline. */
 export function draftFromCluster(
   cluster: ArticleCluster,
   topic: NewsTopic,
-  allowTitleOnly = false,
+  sourceText?: string,
 ): NewsItem | null {
   const article = longestText(cluster);
-  const copy = readableFeedCopy(article.title, article.text);
-  const fallback =
-    !copy && allowTitleOnly && !hasBrokenEncoding(article.title) && looksPortuguese(article.title)
-      ? { briefing: titleCore(article.title), bullets: [] as string[] }
-      : null;
-  const chosen = copy ?? fallback;
-  if (!chosen) {
+  const copy = informativeFeedCopy(article.title, sourceText ?? article.text);
+  if (!copy) {
     return null;
   }
 
   return {
     id: cluster.id,
-    title: article.title,
-    briefing: chosen.briefing,
-    bullets: chosen.bullets,
-    whyItMatters: FEED_DRAFT_NOTE,
+    title: titleCore(article.title),
+    briefing: copy.briefing,
+    bullets: copy.bullets,
+    whyItMatters: '',
     topic,
     importance: Math.min(5, Math.max(1, heuristicScore(article))),
     publishedAt: article.publishedAt,
     sources: cluster.articles.map((item) => ({ outlet: item.outlet, url: item.url })),
-    numbersUnverified: true,
+    numbersUnverified: false,
     ongoing: topic === 'conflitos',
   };
 }

@@ -3,7 +3,7 @@ import https from 'node:https';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import Parser from 'rss-parser';
 import type { NewsTopic, SearchHit } from '../src/types/news.js';
-import { FEEDS, type FeedConfig } from './feeds.js';
+import { FEEDS, PORTFOLIO_FIIS, type FeedConfig } from './feeds.js';
 import { cleanArticleText } from './text.js';
 
 const parser = new Parser({
@@ -35,14 +35,21 @@ const FETCH_TIMEOUT_MS = 8_000;
 const CANADA_SIGNAL =
   /canad|ottawa|toronto|vancouver|quebec|montr[eé]al|trudeau|poilievre|carney|ircc|express entry/i;
 
+const WATCHLIST_FEEDS = new Set(['fiis-com', 'suno-fiis']);
+
 function matchesFeedTopic(
-  article: { title: string; text: string },
+  article: { title: string; text: string; feedId: string },
   topic: NewsTopic,
 ): boolean {
-  if (topic !== 'canada') {
-    return true;
+  const haystack = `${article.title}\n${article.text.slice(0, 800)}`;
+  if (topic === 'canada') {
+    return CANADA_SIGNAL.test(haystack);
   }
-  return CANADA_SIGNAL.test(`${article.title}\n${article.text.slice(0, 800)}`);
+  if (topic === 'fiis' && WATCHLIST_FEEDS.has(article.feedId)) {
+    const upper = haystack.toUpperCase();
+    return PORTFOLIO_FIIS.some((ticker) => upper.includes(ticker));
+  }
+  return true;
 }
 
 function decompressBody(buf: Buffer, contentEncoding?: string): Buffer {

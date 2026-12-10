@@ -110,6 +110,12 @@ function clipSentence(value: string, max: number): string {
   return (space > 80 ? cut.slice(0, space) : cut).trim();
 }
 
+type FeedCopyOptions = {
+  /** Reject a dek that is too short to explain the story on its own. */
+  minBodyChars?: number;
+  briefingSentences?: number;
+};
+
 /**
  * Turn a raw feed blob into a short briefing plus extra bullets.
  * Drops the headline when it is pasted again, and drops repeated sentences.
@@ -118,6 +124,7 @@ function clipSentence(value: string, max: number): string {
 export function readableFeedCopy(
   title: string,
   text: string,
+  options: FeedCopyOptions = {},
 ): { briefing: string; bullets: string[] } | null {
   const blob = `${title}\n${text}`;
   if (hasBrokenEncoding(blob) || !looksPortuguese(blob)) {
@@ -144,7 +151,11 @@ export function readableFeedCopy(
   const norms: string[] = [];
   for (const sentence of rough) {
     const norm = comparable(sentence);
-    if (norm.length < 30) {
+    if (
+      norm.length < 30 ||
+      /acessos por dia|conteudo exclusivo|faca login|assine a|newsletter|nao e assinante/.test(norm) ||
+      /(?:us\$|r\$|€)\s*\.?$/i.test(sentence.trim())
+    ) {
       continue;
     }
     if (
@@ -159,21 +170,35 @@ export function readableFeedCopy(
     norms.push(norm);
     const finished = /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
     sentences.push(finished);
-    if (sentences.length >= 6) {
+    if (sentences.length >= 8) {
       break;
     }
   }
 
-  if (sentences.length === 0) {
+  const minBodyChars = options.minBodyChars ?? 0;
+  const briefingCount = options.briefingSentences ?? 2;
+  const body = sentences.join(' ');
+  const explainsTheStory = sentences.length >= 2 || body.length >= 320;
+  if (sentences.length === 0 || body.length < minBodyChars || !explainsTheStory) {
     return null;
   }
 
   const briefing = sentences
-    .slice(0, 2)
+    .slice(0, briefingCount)
     .join('\n\n')
-    .slice(0, 900);
-  const bullets = sentences.slice(2, 5).map((sentence) => clipSentence(sentence, 180));
+    .slice(0, briefingCount > 2 ? 1500 : 900);
+  const bullets = sentences
+    .slice(briefingCount, briefingCount + 3)
+    .map((sentence) => clipSentence(sentence, 220));
   return { briefing, bullets };
+}
+
+/** Enough prose to follow the story without opening the original page. */
+export function informativeFeedCopy(
+  title: string,
+  text: string,
+): { briefing: string; bullets: string[] } | null {
+  return readableFeedCopy(title, text, { minBodyChars: 320, briefingSentences: 4 });
 }
 
 export function extractLeadNumbers(text: string): string[] {

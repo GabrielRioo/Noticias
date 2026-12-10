@@ -131,8 +131,7 @@ export function HomePage() {
 
           {searchStatus === 'idle' && showEdition && withoutAi ? (
             <Alert severity="info" sx={{ mt: 3, mb: 1 }}>
-              Edição fechada direto dos feeds, para atualizar rápido. Confira sempre a matéria
-              original.
+              Uma notícia por editoria, com o relato da fonte. O link abre a matéria completa.
             </Alert>
           ) : null}
 
@@ -265,7 +264,7 @@ export function HomePage() {
             <Typography variant="caption" color="text.secondary">
               {searchStatus === 'idle'
                 ? withoutAi
-                  ? 'Edição montada só com feeds (sem IA). Sempre confira a matéria original.'
+                  ? 'Texto tirado do feed ou do começo da matéria. O link abre o original.'
                   : 'Resumo gerado a partir de feeds oficiais. Sempre confira a matéria original.'
                 : 'Manchetes do Google Notícias. Sempre confira a matéria original.'}
             </Typography>

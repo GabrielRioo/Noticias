@@ -1,5 +1,6 @@
 import { readCache, writeCache } from './cache.js';
-import { clusterArticles, type ArticleCluster } from './cluster.js';
+import { readArticleLead } from './articleText.js';
+import { clusterArticles, longestText, type ArticleCluster } from './cluster.js';
 import { FEEDS } from './feeds.js';
 import { collectArticles } from './rss.js';
 import { draftFromCluster } from './summarize.js';
@@ -11,9 +12,8 @@ export type BriefingPayload = {
   withoutAi: boolean;
 };
 
-/** Newest stories kept per topic. The page shows one; the rest are the next unread. */
-const KEPT_PER_TOPIC = 3;
-const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
+/** One story per topic. The click should not stack a queue of headlines. */
+const KEPT_PER_TOPIC = 1;
 
 const CONFLICT_HINT =
   /guerra|conflito|gaza|ucr[aâ]nia|israel|hamas|otan|m[ií]ssil|ataque|hezbollah|ir[aã]|taiwan|ciss[aã]o|ocupa/i;
@@ -107,37 +107,84 @@ function clustersForTopic(clusters: readonly ArticleCluster[], topic: NewsTopic)
   return unique.sort((left, right) => clusterPublished(right) - clusterPublished(left));
 }
 
-/**
- * Keep the newest unread stories for a topic.
- * When every fresh story was already read, keep the newest anyway so the topic is not blank.
- */
-function fillTopicFromFeeds(
-  clusters: readonly ArticleCluster[],
-  items: NewsItem[],
-  excluded: ReadonlySet<string>,
-  topic: NewsTopic,
-): void {
-  const pool = clustersForTopic(clusters, topic);
-  const prose = pool
-    .map((cluster) => draftFromCluster(cluster, topic))
-    .filter((item): item is NewsItem => item !== null);
-  const freshProse = prose.filter((item) => publishedTime(item.publishedAt) >= Date.now() - FRESH_MS);
-  const freshTitles =
-    freshProse.length > 0
-      ? []
-      : pool
-          .map((cluster) => draftFromCluster(cluster, topic, true))
-          .filter((item): item is NewsItem => item !== null)
-          .filter((item) => publishedTime(item.publishedAt) >= Date.now() - FRESH_MS);
-  const drafted = freshProse.length > 0 ? freshProse : freshTitles.length > 0 ? freshTitles : prose;
-  if (drafted.length === 0) {
-    console.warn(`Sem RSS utilizável para preencher a editoria ${topic}`);
-    return;
+function publisherName(title: string, fallback: string): string {
+  const parts = title
+    .split(' - ')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const tail = parts.length > 1 ? parts[parts.length - 1] : '';
+  if (!tail || tail.length > 60 || fallback !== 'Google Notícias') {
+    return fallback;
+  }
+  return tail;
+}
+
+async function itemFromPage(cluster: ArticleCluster, topic: NewsTopic): Promise<NewsItem | null> {
+  const article = longestText(cluster);
+  const lead = await readArticleLead(article.url);
+  if (!lead) {
+    return null;
   }
 
-  const unread = drafted.filter((item) => !isExcluded(item, excluded));
-  const chosen = (unread.length > 0 ? unread : drafted).slice(0, KEPT_PER_TOPIC);
-  items.push(...chosen);
+  const drafted = draftFromCluster(cluster, topic, lead.text);
+  if (!drafted) {
+    return null;
+  }
+
+  const outlet = publisherName(article.title, drafted.sources[0]?.outlet ?? 'Fonte');
+  const sources = [
+    { outlet, url: lead.url },
+    ...drafted.sources.filter((source) => source.url !== lead.url),
+  ].slice(0, 4);
+
+  return { ...drafted, sources };
+}
+
+/**
+ * Newest stories with enough prose to follow the subject.
+ * A headline-only feed item is opened on the publisher page before it can be kept.
+ * Unread stories come first. Already-read ones stay as backup so the topic is not blank.
+ */
+async function rankTopicItems(
+  clusters: readonly ArticleCluster[],
+  excluded: ReadonlySet<string>,
+  topic: NewsTopic,
+): Promise<NewsItem[]> {
+  const pool = clustersForTopic(clusters, topic).slice(0, 24);
+  const fromFeeds: NewsItem[] = [];
+
+  for (const cluster of pool) {
+    const item = draftFromCluster(cluster, topic);
+    if (!item || fromFeeds.some((current) => current.id === item.id)) {
+      continue;
+    }
+    fromFeeds.push(item);
+    if (fromFeeds.length >= 3) {
+      break;
+    }
+  }
+
+  const newest = pool[0];
+  const newestIsThin = Boolean(newest) && !fromFeeds.some((item) => item.id === newest?.id);
+  const opened = newest && newestIsThin ? await itemFromPage(newest, topic) : null;
+  const found = [opened, ...fromFeeds].filter((item): item is NewsItem => item !== null);
+  const unique = found.filter((item, index) => found.findIndex((current) => current.id === item.id) === index);
+  const unread = unique.filter((item) => !isExcluded(item, excluded));
+  return unread.length > 0 ? unread : unique;
+}
+
+function takeUniqueItem(options: readonly NewsItem[], used: Set<string>): NewsItem | null {
+  for (const item of options) {
+    const keys = [item.id, ...item.sources.map((source) => source.url)];
+    if (keys.some((key) => used.has(key))) {
+      continue;
+    }
+    for (const key of keys) {
+      used.add(key);
+    }
+    return item;
+  }
+  return null;
 }
 
 function backfillTopic(
@@ -149,17 +196,19 @@ function backfillTopic(
     return;
   }
 
-  const backup = byRecency(seedItems.filter((item) => item.topic === topic && item.briefing?.trim())).slice(
-    0,
-    KEPT_PER_TOPIC,
-  );
+  const backup = byRecency(
+    seedItems.filter((item) => {
+      const body = `${item.briefing ?? ''} ${item.bullets.join(' ')}`.trim();
+      return item.topic === topic && body.length >= 320;
+    }),
+  ).slice(0, KEPT_PER_TOPIC);
   items.push(...backup);
 }
 
 /**
- * Close the edition from fresh RSS only.
- * Gemini is skipped here: sequential model calls were blowing the 60s host limit
- * and the click returned nothing. Feed text is enough to always show news.
+ * Close the edition with one story per topic.
+ * Gemini stays off here: a model call per story was blowing the host time limit.
+ * When the feed is only a headline, the publisher page supplies the lead.
  */
 export async function refreshBriefing(
   readIds: readonly string[] = [],
@@ -170,10 +219,19 @@ export async function refreshBriefing(
   const excluded = new Set(readIds);
   const articles = await collectArticles(topic);
   const clusters = clusterArticles(articles);
+  const ranked = await Promise.all(
+    topics.map((editionTopic) => rankTopicItems(clusters, excluded, editionTopic)),
+  );
   const items: NewsItem[] = [];
+  const used = new Set<string>();
 
-  for (const editionTopic of topics) {
-    fillTopicFromFeeds(clusters, items, excluded, editionTopic);
+  for (const [index, editionTopic] of topics.entries()) {
+    const chosen = takeUniqueItem(ranked[index] ?? [], used);
+    if (chosen) {
+      items.push(chosen);
+      continue;
+    }
+    console.warn(`Sem texto suficiente para preencher a editoria ${editionTopic}`);
     backfillTopic(items, seedItems, editionTopic);
   }
 

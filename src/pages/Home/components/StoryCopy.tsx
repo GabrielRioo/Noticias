@@ -74,17 +74,20 @@ export function StoryCopy({ item, compact = false }: StoryCopyProps) {
           ))}
         </Box>
       ) : null}
-      <Typography
-        sx={{
-          mt: 2,
-          fontFamily: '"Newsreader", Georgia, serif',
-          fontStyle: 'italic',
-          fontSize: compact ? '0.98rem' : '1.12rem',
-          lineHeight: 1.45,
-        }}
-      >
-        <ExplainedText text={item.whyItMatters} extraTerms={item.terms} />
-      </Typography>
+      {item.whyItMatters.trim() &&
+      (paragraphs.length === 0 || !item.whyItMatters.includes('Texto do feed, sem resumo da IA')) ? (
+        <Typography
+          sx={{
+            mt: 2,
+            fontFamily: '"Newsreader", Georgia, serif',
+            fontStyle: 'italic',
+            fontSize: compact ? '0.98rem' : '1.12rem',
+            lineHeight: 1.45,
+          }}
+        >
+          <ExplainedText text={item.whyItMatters} extraTerms={item.terms} />
+        </Typography>
+      ) : null}
       {item.numbersUnverified ? (
         <Typography variant="caption" color="warning.main" sx={{ mt: 1, display: 'block' }}>
           Confira os números na fonte original.

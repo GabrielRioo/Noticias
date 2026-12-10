@@ -257,6 +257,18 @@ export const FEEDS: FeedConfig[] = [
     ],
   },
   {
+    id: 'portal-bitcoin',
+    outlet: 'Portal do Bitcoin',
+    topic: 'btc',
+    urls: ['https://portaldobitcoin.uol.com.br/feed/'],
+  },
+  {
+    id: 'livecoins',
+    outlet: 'Livecoins',
+    topic: 'btc',
+    urls: ['https://livecoins.com.br/feed/'],
+  },
+  {
     id: 'dossier-fiis',
     outlet: 'Google Notícias',
     topic: 'fiis',
@@ -275,5 +287,17 @@ export const FEEDS: FeedConfig[] = [
         `(${PORTFOLIO_FIIS.join(' OR ')}) (dividendo OR rendimento OR cotação OR FII) when:45d`,
       ),
     ],
+  },
+  {
+    id: 'fiis-com',
+    outlet: 'Fiis',
+    topic: 'fiis',
+    urls: ['https://fiis.com.br/feed/'],
+  },
+  {
+    id: 'suno-fiis',
+    outlet: 'Suno',
+    topic: 'fiis',
+    urls: ['https://www.suno.com.br/noticias/feed/'],
   },
 ];
